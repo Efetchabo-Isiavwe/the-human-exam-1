@@ -1,5 +1,37 @@
 import * as THREE from "three"
 import {
+  buildCinematicCandidate,
+  updateCandidates,
+} from "./candidates.js"
+import { CANDIDATES } from "./candidatesData.js"
+import {
+  CHARACTER_VOICES,
+  stopDialogueSpeech,
+  speakDialogue,
+  speech,
+  pickVoice,
+} from "./speechSystem.js"
+import {
+  startAmbient,
+  stopAmbient,
+  pauseAmbient,
+  resumeAmbient,
+  duckAmbient,
+  unduckAmbient,
+} from "./ambientAudio.js"
+import { applyMonolithFacade } from "./monolithFacade.js"
+import {
+  createExecutiveDesk,
+  createCandidateNameplate,
+  createExaminationPaperProp,
+  createSecurityTerminal,
+  createEvidenceCabinet,
+  createEmergencyOverridePanel,
+  createWaterDispenser,
+  createObservationWindowAssembly,
+  createMonolithBaseDetails,
+} from "./environmentProps.js"
+import {
   createGame,
   models,
   lights,
@@ -14,23 +46,16 @@ import {
    A first-person psychological deduction mystery in a single sealed chamber.
    ========================================================================= */
 
-// Pointer Lock safety patch — MUST run before any engine/controller code
-// attaches its own requestPointerLock() listeners. Patches the prototype so
-// every caller swallows gesture-required rejections, plus a top-level
-// unhandledrejection guard for pointer-lock-shaped rejections.
+// Pointer Lock safety patch — swallow gesture-required rejections everywhere.
 if (typeof Element !== "undefined" && Element.prototype.requestPointerLock) {
   const nativeRequestPointerLock = Element.prototype.requestPointerLock
   if (!nativeRequestPointerLock.__pointerLockPatched) {
     const patched = function (...args) {
       try {
         const result = nativeRequestPointerLock.apply(this, args)
-        if (result && typeof result.catch === "function") {
-          result.catch(() => {})
-        }
+        if (result && typeof result.catch === "function") result.catch(() => {})
         return result
       } catch (_err) {
-        // Some browsers throw synchronously instead of returning a
-        // rejected promise — never let that propagate either.
         return undefined
       }
     }
@@ -42,56 +67,27 @@ if (typeof Element !== "undefined" && Element.prototype.requestPointerLock) {
 if (typeof window !== "undefined") {
   window.addEventListener("unhandledrejection", (event) => {
     const reason = event.reason
-    const message = String(
-      (reason && (reason.message || reason.name)) || reason || ""
-    ).toLowerCase()
-    const isPointerLockNoise =
-      message.includes("pointer lock") ||
-      message.includes("pointerlock") ||
-      message.includes("user gesture")
-    if (isPointerLockNoise) event.preventDefault()
+    const message = String((reason && (reason.message || reason.name)) || reason || "").toLowerCase()
+    if (message.includes("pointer lock") || message.includes("pointerlock") || message.includes("user gesture")) {
+      event.preventDefault()
+    }
   })
 }
 
-// ---------------------------------------------------------------------------
-// Pointer Capture safety patch — matches the requestPointerLock wrapper above.
-//
-// element.setPointerCapture(pointerId) / releasePointerCapture(pointerId)
-// throw a synchronous DOMException("InvalidStateError") when the given
-// pointerId is not currently active/associated with the element (common in
-// automated preview environments that dispatch synthetic pointer events, or
-// in rapid down/up sequences where capture was already released). We wrap
-// both prototype methods in try/catch so pointer interactions never crash
-// the game loop or bubble an uncaught exception during preview or gameplay.
-// ---------------------------------------------------------------------------
+// Pointer Capture safety patch: never let InvalidStateError crash the loop.
 if (typeof Element !== "undefined") {
-  if (Element.prototype.setPointerCapture) {
-    const nativeSetPointerCapture = Element.prototype.setPointerCapture
-    if (!nativeSetPointerCapture.__pointerCapturePatched) {
-      const patchedSet = function (...args) {
+  for (const key of ["setPointerCapture", "releasePointerCapture"]) {
+    const native = Element.prototype[key]
+    if (native && !native.__pointerCapturePatched) {
+      const patched = function (...args) {
         try {
-          return nativeSetPointerCapture.apply(this, args)
+          return native.apply(this, args)
         } catch (_err) {
           return undefined
         }
       }
-      patchedSet.__pointerCapturePatched = true
-      Element.prototype.setPointerCapture = patchedSet
-    }
-  }
-
-  if (Element.prototype.releasePointerCapture) {
-    const nativeReleasePointerCapture = Element.prototype.releasePointerCapture
-    if (!nativeReleasePointerCapture.__pointerCapturePatched) {
-      const patchedRelease = function (...args) {
-        try {
-          return nativeReleasePointerCapture.apply(this, args)
-        } catch (_err) {
-          return undefined
-        }
-      }
-      patchedRelease.__pointerCapturePatched = true
-      Element.prototype.releasePointerCapture = patchedRelease
+      patched.__pointerCapturePatched = true
+      Element.prototype[key] = patched
     }
   }
 }
@@ -100,9 +96,7 @@ const game = createGame({
   background: "#05070d",
   fov: 62,
   fog: { color: "#05070d", near: 22, far: 64 },
-  // QA fix: the chamber rendered near-black under ACES tone mapping. A modest
-  // exposure lift brightens the whole scene uniformly without touching the
-  // noir palette, materials or light colors.
+  // QA fix: exposure lift so the chamber isn't near-black under ACES.
   exposure: 1.5,
   // QA fix (navigation timeout): software-WebGL preview runners can spend
   // seconds per antialiased high-DPR frame, starving the main thread so the
@@ -133,10 +127,12 @@ const GLASS = "#22304a"
 // ---------------------------------------------------------------------------
 // Lighting: cold institutional overheads + warm gold accent pools.
 // ---------------------------------------------------------------------------
-scene.add(new THREE.AmbientLight(0x4a5f8e, 4.4))
+const ambientLight = new THREE.AmbientLight(0x4a5f8e, 4.4)
+scene.add(ambientLight)
 // QA fix: supplementary sky/ground hemisphere fill so the navy walls, desks
 // and candidates read clearly instead of collapsing into the background.
-scene.add(new THREE.HemisphereLight(0x9db4e8, 0x2a2418, 1.6))
+const hemiLight = new THREE.HemisphereLight(0x9db4e8, 0x2a2418, 1.6)
+scene.add(hemiLight)
 const fillLight = new THREE.DirectionalLight(0xcfdcff, 2.0)
 fillLight.position.set(4, 8, 10)
 scene.add(fillLight)
@@ -154,7 +150,7 @@ for (let i = -1; i <= 1; i++) {
   overheadGroup.add(spot, spot.target)
 }
 scene.add(overheadGroup)
-const monolithLight = new THREE.PointLight(0x6fd3ff, 9, 16)
+const monolithLight = new THREE.PointLight(0xffcf8a, 1.6, 10)
 monolithLight.position.set(0, 2.6, -11.2)
 scene.add(monolithLight)
 
@@ -206,13 +202,8 @@ for (const [x, z, w, d] of [
 }
 
 // Observation balcony (one-way glass), rear-upper wall
-const glass = new THREE.Mesh(
-  new THREE.PlaneGeometry(6, 2.2),
-  new THREE.MeshPhysicalMaterial({ color: GLASS, transparent: true, opacity: 0.55, roughness: 0.1, metalness: 0.2 })
-)
-glass.position.set(0, 4.6, ROOM_D / 2 - 0.18)
-glass.rotation.y = Math.PI
-scene.add(glass)
+const obsWindowAssembly = createObservationWindowAssembly(ROOM_D)
+scene.add(obsWindowAssembly)
 // silhouettes behind glass
 for (let i = -1; i <= 1; i++) {
   const sil = models.character({ skin: "#000000", shirt: "#000000", trousers: "#000000", height: 1.75 })
@@ -220,16 +211,28 @@ for (let i = -1; i <= 1; i++) {
   sil.traverse((c) => { if (c.isMesh) c.material = new THREE.MeshBasicMaterial({ color: 0x000000 }) })
   scene.add(sil)
 }
+// QA fix: window hotspot moved below registry init (was a TDZ crash).
 
 // ---------------------------------------------------------------------------
 // Central monolith (The One Question)
 // ---------------------------------------------------------------------------
 const monolith = models.box([1.6, 3.2, 0.6], { color: "#0e1830", radius: 0.08 })
 monolith.position.set(0, 1.6, -11)
+applyMonolithFacade(monolith)
 scene.add(monolith)
+
+// Central Monolith stepped ceremonial plinth and surveillance beacon details
+const monolithBase = createMonolithBaseDetails()
+scene.add(monolithBase)
 const monolithFace = new THREE.Mesh(
   new THREE.PlaneGeometry(1.2, 2.4),
-  new THREE.MeshBasicMaterial({ color: 0x6fd3ff, transparent: true, opacity: 0.85 })
+  new THREE.MeshStandardMaterial({
+    color: 0x0b0a09,
+    roughness: 0.85,
+    metalness: 0.15,
+    emissive: new THREE.Color(0x2a1c0a),
+    emissiveIntensity: 0.12,
+  })
 )
 monolithFace.position.set(0, 1.7, -10.68)
 scene.add(monolithFace)
@@ -251,6 +254,7 @@ function addInteractable(position, id, label, radius = 1.1) {
 }
 
 addInteractable([0, 1.7, -10.9], "monolith", "Examine the Monolith")
+addInteractable([0, 4.4, ROOM_D / 2 - 0.6], "window", "Observation Window", 1.6)
 
 // ---------------------------------------------------------------------------
 // Judgment terminal (submit final verdict)
@@ -278,230 +282,70 @@ function propBox(pos, size, color, id, label, rot = 0) {
   return m
 }
 
-propBox([-7.5, 0.6, -9.5], [1.2, 1.2, 0.8], "#141a24", "terminal", "Security Terminal")
-propBox([-7.5, 1.35, -9.5], [0.9, 0.5, 0.05], "#1e6f4c", "terminal", "Security Terminal")
-propBox([7.5, 0.55, -9.5], [1, 1.1, 0.8], "#241a12", "cabinet", "Evidence Cabinet (Locked)")
-propBox([-8.6, 1.1, -2], [0.9, 1.4, 0.4], "#1a2030", "override", "Emergency Override Panel")
-propBox([8.6, 0.9, 5], [0.7, 1.3, 0.6], "#0d1b2a", "dispenser", "Water Dispenser")
-const paperDesk = models.box([1, 0.05, 0.7], { color: "#f4f1e6" })
-paperDesk.position.set(0, 0.86, 9.3)
-scene.add(paperDesk)
-addInteractable([0, 0.9, 9.3], "paper", "Inspect Your Exam Paper")
+// ---------------------------------------------------------------------------
+// Security terminal, evidence cabinet, override panel, dispenser, papers
+// ---------------------------------------------------------------------------
+// 1. Refined High-Tech Security Terminal Station
+const securityTerminal = createSecurityTerminal()
+securityTerminal.position.set(-7.5, 0, -9.5)
+securityTerminal.rotation.y = Math.PI / 4 // Turned inward toward aisle
+scene.add(securityTerminal)
+addInteractable([-7.5, 1.2, -9.5], "terminal", "Security Terminal")
+
+// 2. Refined Heavy Evidence Cabinet Vault
+const evidenceCabinet = createEvidenceCabinet()
+evidenceCabinet.position.set(7.5, 0, -9.5)
+evidenceCabinet.rotation.y = -Math.PI / 4 // Turned inward toward aisle
+scene.add(evidenceCabinet)
+addInteractable([7.5, 1.1, -9.5], "cabinet", "Evidence Cabinet (Locked)")
+
+// 3. Refined Emergency Override Wall Panel
+const overridePanel = createEmergencyOverridePanel()
+overridePanel.position.set(-9.75, 1.6, -2) // Mounted cleanly on West perimeter wall
+overridePanel.rotation.y = Math.PI / 2
+scene.add(overridePanel)
+addInteractable([-9.2, 1.6, -2], "override", "Emergency Override Panel")
+
+// 4. Refined Executive Water Dispenser Tower
+const waterDispenser = createWaterDispenser()
+waterDispenser.position.set(8.8, 0, 5) // Standing by East perimeter wall
+waterDispenser.rotation.y = -Math.PI / 2
+scene.add(waterDispenser)
+addInteractable([8.5, 1.1, 5], "dispenser", "Water Dispenser")
+
+// 5. Refined Candidate 13 Examination Dossier Prop
+const playerExamDossier = createExaminationPaperProp(true)
+playerExamDossier.position.set(0, 0.9, 9.3)
+scene.add(playerExamDossier)
+addInteractable([0, 0.95, 9.3], "paper", "Inspect Your Exam Paper")
 
 // ---------------------------------------------------------------------------
 // Desks & seated candidates
 // ---------------------------------------------------------------------------
-const CANDIDATES = [
-  { id: "ese", name: "Mama Ese Okiemute", role: "Nigerian Federal Director", shirt: "#7f1d1d", skin: "#8a5a35", side: -1, row: 0,
-    intro: "You watch us like we are the answer. Perhaps we are, small one.",
-    questions: [
-      { q: "What do you think the question really is?", a: "Power always asks the same question: who will kneel first. This paper is no different.",
-        clue: "ese_power" },
-      { q: "Did anyone leave their desk before I woke?", a: "The Ghanaian. Kofi wandered near the terminal when he thought no one watched. Curious, for a man who claims he never touches machines.",
-        clue: "ese_kofi" },
-    ] },
-  { id: "kofi", name: "Kofi Mensah", role: "Ghanaian Strategist", shirt: "#1e3a5c", skin: "#6b4226", side: -1, row: 1,
-    intro: "Strategy is knowing which battles are already lost. This one, perhaps.",
-    questions: [
-      { q: "Were you near the terminal earlier?", a: "I was. I do not touch machines, as a rule — but I wanted to see what Mama Ese Okiemute was really doing there first.",
-        clue: "kofi_denies" },
-      { q: "What's your theory about the blank paper?", a: "A blank page tests what you write on it yourself, not what's given. That's the whole design, I'd wager.",
-        clue: "kofi_theory" },
-    ] },
-  { id: "naliaka", name: "Dr. Naliaka Wekesa", role: "Kenyan Risk Analyst", shirt: "#3f2d5c", skin: "#5c3a24", side: -1, row: 2,
-    intro: "Risk is just fear with a spreadsheet. I've modeled this room seven ways already.",
-    questions: [
-      { q: "Have you found any hidden markings on your paper?", a: "Hold it to the ceiling light — there's a faint watermark. A number, I think. 4-1-7.",
-        clue: "naliaka_code" },
-      { q: "Who do you suspect is not a real candidate?", a: "Chief Obi asks too many questions about the observers behind that glass. A true candidate wouldn't care who's watching.",
-        clue: "naliaka_obi" },
-    ] },
-  { id: "thandeka", name: "Thandeka Maseko", role: "SA Behavioral Strategist", shirt: "#22543d", skin: "#4a2e1c", side: -1, row: 3,
-    intro: "Everyone in this room is performing for someone. Even you, Candidate 13.",
-    questions: [
-      { q: "What have you observed about the others?", a: "Fatou takes notes no one asked for. Dawit hasn't blinked at the clock once — he already knows the time doesn't matter.",
-        clue: "thandeka_fatou" },
-      { q: "Do you think the exam is really about the paper?", a: "No. It's about who breaks the silence first. Silence is the real exam question.",
-        clue: "thandeka_silence" },
-    ] },
-  { id: "dawit", name: "Dawit Bekele", role: "Ethiopian Infrastructure Specialist", shirt: "#5c3a1e", skin: "#3f2a1a", side: 1, row: 0,
-    intro: "I built bridges that outlived their engineers. This room will not outlast its own lie.",
-    questions: [
-      { q: "Why doesn't the countdown worry you?", a: "Because I disconnected the override breaker's failsafe an hour ago. This clock is decorative now — the room can't lock us in past its own limit.",
-        clue: "dawit_override" },
-      { q: "Do you know what's inside the evidence cabinet?", a: "Files on every one of us, sealed the night before. I heard the lock code muttered by a guard: it matched a date, not a name.",
-        clue: "dawit_cabinet" },
-    ] },
-  { id: "uwase", name: "Uwase Niyonzima", role: "Rwandan Tech Entrepreneur", shirt: "#1a1a2e", skin: "#5c3a24", side: 1, row: 1,
-    intro: "I've pitched to harder rooms than this one. Investors, at least, admit what they want.",
-    questions: [
-      { q: "Have you tried the security terminal?", a: "Yes — it wanted a passcode. I only got as far as reading a log titled 'CANDIDATE 13 — PRIOR SESSION.' There have been others before you.",
-        clue: "uwase_priorsession" },
-      { q: "What do you make of the water dispenser?", a: "There's a note taped behind it. Didn't dare pull it out — Mama Ese Okiemute was watching me.",
-        clue: "uwase_note" },
-    ] },
-  { id: "fatou", name: "Fatou Ndiaye", role: "Senegalese Researcher", shirt: "#7c4a1e", skin: "#3a2415", side: 1, row: 2,
-    intro: "I document everything. It's the only defense against a room built to gaslight you.",
-    questions: [
-      { q: "What have you documented so far?", a: "Eight candidates, one countdown, and exactly one exit — which has not opened since we entered. Draw your own conclusion.",
-        clue: "fatou_exit" },
-      { q: "Do you trust Chief Obi?", a: "He introduced himself twice, with two slightly different titles. Small thing. I wrote it down anyway.",
-        clue: "fatou_obi" },
-    ] },
-  { id: "obi", name: "Chief Obi", role: "Egyptian/Nigerian Investor", shirt: "#3a2a12", skin: "#4a2e1c", side: 1, row: 3,
-    intro: "Ah — Candidate 13. Or should I say... the only one they told to arrive last.",
-    questions: [
-      { q: "Why were you told to arrive last?", a: "I wasn't asking about you — I was told nothing. I misspoke. Forget it.",
-        clue: "obi_slip" },
-      { q: "What is your honest read on this exam?", a: "There is no exam. There is a decision already made, and a room built to make you believe you made it.",
-        clue: "obi_truth" },
-    ] },
-]
-
 const ROW_Z = [7, 4.2, 1.4, -1.4]
 function buildCandidate(spec) {
-  const x = spec.side * 6.2
-  const z = ROW_Z[spec.row]
-  const desk = models.box([1.6, 0.9, 0.8], { color: "#161c28", radius: 0.05 })
-  desk.position.set(x, 0.45, z)
-  desk.rotation.y = spec.side === -1 ? Math.PI / 2 : -Math.PI / 2
-  scene.add(desk)
-  const chair = models.box([0.6, 0.9, 0.6], { color: "#0c0f16" })
-  chair.position.set(x + spec.side * 0.9, 0.45, z)
-  scene.add(chair)
-  const figure = models.character({
-    skin: spec.skin,
-    shirt: spec.shirt,
-    trousers: "#161616",
-    height: 1.7,
-  })
-  figure.position.set(x + spec.side * 0.9, 0, z)
-  figure.rotation.y = spec.side === -1 ? -Math.PI / 2 : Math.PI / 2
-  scene.add(figure)
-  const nameTag = models.box([0.4, 0.06, 0.06], { color: GOLD })
-  nameTag.position.set(x, 0.95, z)
-  scene.add(nameTag)
-  addInteractable([x + spec.side * 0.5, 1.1, z], `npc:${spec.id}`, spec.name, 1.3)
+  buildCinematicCandidate(spec, scene, addInteractable)
 }
 CANDIDATES.forEach(buildCandidate)
+game.onUpdate((dt) => {
+  updateCandidates(dt, player ? player.position : null)
+})
 const candidateById = Object.fromEntries(CANDIDATES.map((c) => [c.id, c]))
 
-// ---------------------------------------------------------------------------
-// Character voice system (Web Speech Synthesis)
-// Adds spoken voice audio to the EXISTING dialogue text only. No dialogue,
-// scene, UI, or gameplay logic is modified. One voice at a time: any running
-// utterance is cancelled before the next line starts, and speech is stopped
-// cleanly when a dialogue/modal closes or the game restarts/ends.
-// ---------------------------------------------------------------------------
-const CHARACTER_VOICES = {
-  // Mama Ese Okiemute — Nigerian woman ~63, retired Federal Director: mature,
-  // authoritative, composed. Natural Nigerian English.
-  ese: { pitch: 0.88, rate: 0.92, volume: 1.0, locales: ["en-NG", "en-ZA", "en-GB", "en-US"] },
-  // Kofi Mensah — Ghanaian man ~38, corporate strategist: confident, polished,
-  // analytical, calm. Natural Ghanaian English.
-  kofi: { pitch: 0.94, rate: 0.98, volume: 1.0, locales: ["en-GH", "en-NG", "en-GB", "en-ZA"] },
-  // Dr. Naliaka Wekesa — Kenyan woman ~31, risk analyst: intelligent, precise,
-  // professional. Natural Kenyan English.
-  naliaka: { pitch: 1.06, rate: 1.02, volume: 1.0, locales: ["en-KE", "en-ZA", "en-GB", "en-US"] },
-  // Thandeka Maseko — South African woman ~27, behavioral strategist: sharp,
-  // perceptive, expressive. Natural South African English.
-  thandeka: { pitch: 1.12, rate: 1.05, volume: 1.0, locales: ["en-ZA", "en-GB", "en-US"] },
-  // Dawit Bekele — Ethiopian man ~45, infrastructure specialist: serious,
-  // measured, thoughtful. Natural Ethiopian-accented English.
-  dawit: { pitch: 0.82, rate: 0.88, volume: 1.0, locales: ["en-ET", "en-ZA", "en-GB", "en-US"] },
-  // Uwase Niyonzima — Rwandan woman ~24, tech entrepreneur: intelligent,
-  // energetic, modern. Natural Rwandan-accented English.
-  uwase: { pitch: 1.15, rate: 1.1, volume: 1.0, locales: ["en-RW", "en-ZA", "en-GB", "en-US"] },
-  // Fatou Ndiaye — Senegalese woman ~19, student/researcher: young, curious,
-  // genuine. Natural Senegalese-accented English.
-  fatou: { pitch: 1.22, rate: 1.02, volume: 1.0, locales: ["fr-SN", "en-ZA", "en-GB", "en-US"] },
-  // Chief Obi — Egyptian man ~52, international investor: distinguished,
-  // controlled, persuasive, slightly mysterious. Natural Egyptian-accented English.
-  obi: { pitch: 0.85, rate: 0.9, volume: 1.0, locales: ["en-EG", "en-NG", "en-GB", "en-US"] },
-  // Candidate 13 (player) — only used if player dialogue ever exists.
-  // Neutral, intelligent adult voice; no unnecessary personal identity.
-  player: { pitch: 1.0, rate: 1.0, volume: 1.0, locales: ["en-GB", "en-US"] },
-  // The Instructor — calm, authoritative Nigerian official; opens the exam in
-  // fluent natural Nigerian Yoruba, falling back to Nigerian/African English
-  // voices when no Yoruba voice is installed.
-  instructor: { pitch: 0.9, rate: 0.88, volume: 1.0, locales: ["yo-NG", "yo", "en-NG", "en-ZA", "en-GB", "en-US"] },
-}
-
-const speech = (typeof window !== "undefined" && window.speechSynthesis) || null
-let cachedVoices = []
-function refreshVoices() {
-  try {
-    cachedVoices = speech ? speech.getVoices() || [] : []
-  } catch (_err) {
-    cachedVoices = []
-  }
-}
-if (speech) {
-  refreshVoices()
-  try {
-    speech.addEventListener?.("voiceschanged", refreshVoices)
-    speech.onvoiceschanged = refreshVoices
-  } catch (_err) { /* voice list is best-effort only */ }
-}
-
-function pickVoice(locales) {
-  if (!cachedVoices.length) refreshVoices()
-  for (const tag of locales) {
-    const exact = cachedVoices.find(
-      (v) => v.lang && v.lang.toLowerCase() === tag.toLowerCase()
-    )
-    if (exact) return exact
-  }
-  for (const tag of locales) {
-    const base = tag.split("-")[0].toLowerCase()
-    const partial = cachedVoices.find(
-      (v) => v.lang && v.lang.toLowerCase().startsWith(base)
-    )
-    if (partial) return partial
-  }
-  return cachedVoices[0] || null
-}
-
-function stopDialogueSpeech() {
-  if (!speech) return
-  try {
-    speech.cancel()
-  } catch (_err) { /* cancel is best-effort */ }
-}
-
-function speakDialogue(candidateId, text) {
-  if (!speech || !text) return
-  const profile = CHARACTER_VOICES[candidateId] || CHARACTER_VOICES.player
-  try {
-    speech.cancel()
-    // Defer one tick so cancel() flushes before the next utterance is queued.
-    setTimeout(() => {
-      try {
-        speech.resume()
-        const utter = new SpeechSynthesisUtterance(String(text))
-        // Re-pick inside the timeout: voiceschanged may have populated the
-        // voice list between the click and this tick (first-line reliability).
-        const voice = pickVoice(profile.locales)
-        if (voice) utter.voice = voice
-        utter.pitch = profile.pitch
-        utter.rate = profile.rate
-        utter.volume = profile.volume
-        utter.lang = voice ? voice.lang : profile.locales[0]
-        utter.onerror = () => { /* blocked/failed speech is non-fatal */ }
-        speech.speak(utter)
-      } catch (_innerErr) {
-        // Speech synthesis is a nicety — never let it break the dialogue flow.
-      }
-    }, 60)
-  } catch (_err) {
-    // Speech synthesis is a nicety — never let it break the dialogue flow.
-  }
-}
-
-// Player desk (13) marker at spawn
-const playerDesk = models.box([1.6, 0.9, 0.8], { color: "#1c2436", radius: 0.05 })
-playerDesk.position.set(0, 0.45, 9.3)
+// Player desk (13) marker at spawn — Architectural Executive Desk & Nameplate
+const playerDesk = createExecutiveDesk({ isPlayer: true })
+playerDesk.position.set(0, 0, 9.3)
 scene.add(playerDesk)
+
+const playerNameplate = createCandidateNameplate({
+  id: "candidate13",
+  number: "13",
+  name: "CANDIDATE 13",
+  role: "EXAMINEE / DEFENDANT",
+})
+playerNameplate.position.set(0.48, 0.9, 9.3)
+playerNameplate.rotation.y = Math.PI
+scene.add(playerNameplate)
 
 // ---------------------------------------------------------------------------
 // First person controller
@@ -511,12 +355,8 @@ const controller = firstPerson(game.engine, game.input, {
   sprintSpeed: 6.5,
   eyeHeight: 1.7,
   position: [0, 1.7, 8.4],
-  // lockOnClick:false stops the engine from attaching its own
-  // pointerdown -> requestPointerLock() listener whose promise is never
-  // caught (a source of "A user gesture is required to request Pointer Lock"
-  // unhandled rejections). Pointer lock is requested only from genuine user
-  // gestures via safeRequestPointerLock(), and mouse-look still works
-  // without the lock.
+  // lockOnClick:false — pointer lock is requested only from genuine user
+  // gestures via safeRequestPointerLock(); mouse-look works without the lock.
   lockOnClick: false,
 })
 const player = controller.object
@@ -526,7 +366,7 @@ const player = controller.object
 // ---------------------------------------------------------------------------
 const state = {
   phase: "menu", // menu -> prelude -> playing -> paused -> judgment -> ended
-  timeLeft: 15 * 60,
+  timeLeft: 12 * 60,
   clues: new Map(),
   talkedTo: new Set(),
   cabinetUnlocked: false,
@@ -568,8 +408,8 @@ root.innerHTML = `
   <div class="le-crosshair" id="le-crosshair"></div>
   <div class="le-prompt" id="le-prompt"></div>
   <div class="le-hud" id="le-hud">
-    <div class="le-hud-timer" id="le-timer">15:00</div>
-    <div class="le-hud-case">CANDIDATE 13 — CASE FILE OPEN</div>
+    <div class="le-hud-timer" id="le-timer">12:00</div>
+    <div class="le-hud-case">CANDIDATE 13</div>
     <div class="le-hud-actions">
       <button class="le-btn small" id="btn-notebook" data-action="notebook">LOG [TAB]</button>
       <button class="le-btn small" id="btn-pause" data-action="pause">PAUSE</button>
@@ -600,12 +440,45 @@ root.innerHTML = `
 
   <div class="le-modal hidden" id="dialogue-modal">
     <div class="le-modal-panel dialogue">
-      <div class="le-modal-head" id="dialogue-name"></div>
-      <div class="le-modal-role" id="dialogue-role"></div>
-      <div class="le-modal-body" id="dialogue-text"></div>
+      <!-- Executive Dossier Header Bar -->
+      <div class="le-dossier-bar" id="dialogue-dossier-bar">
+        <div class="le-dossier-left">
+          <span class="le-dossier-badge" id="dialogue-code">DOSSIER // FILE #01</span>
+          <span class="le-dossier-seat" id="dialogue-seat">DESK 01</span>
+        </div>
+        <div class="le-dossier-right">
+          <span class="le-dossier-stress" id="dialogue-stress">STRESS: <strong>34%</strong></span>
+          <span class="le-dossier-status"><span class="le-status-dot"></span><span id="dialogue-status-text">MONITORED</span></span>
+        </div>
+      </div>
+
+      <!-- Candidate Header -->
+      <div class="le-dialogue-identity">
+        <div class="le-modal-head" id="dialogue-name"></div>
+        <div class="le-modal-role" id="dialogue-role"></div>
+      </div>
+
+      <!-- Live Transcript Statement Box -->
+      <div class="le-dialogue-statement-box">
+        <div class="le-statement-header">
+          <span class="le-statement-tag">TRANSCRIPT // LIVE STATEMENT</span>
+          <span class="le-audio-wave" aria-hidden="true">
+            <span></span><span></span><span></span><span></span>
+          </span>
+        </div>
+        <div class="le-modal-body" id="dialogue-text"></div>
+      </div>
+
+      <!-- Inquiry Vectors -->
+      <div class="le-inquiry-header">
+        <span>INQUIRY VECTORS // SELECT INQUIRY</span>
+        <span class="le-inquiry-hint">EXAMINE CLAIMS</span>
+      </div>
       <div class="le-modal-options" id="dialogue-options"></div>
-      <div class="le-modal-actions" style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
-        <button class="le-btn small" id="dialogue-voice-btn">&#9654; VOICE</button>
+
+      <!-- Action Buttons -->
+      <div class="le-modal-actions dialogue-actions">
+        <button class="le-btn small" id="dialogue-voice-btn" title="Replay spoken statement">&#9654; REPLAY VOICE</button>
         <button class="le-btn small le-close" id="dialogue-close">CLOSE [ESC]</button>
       </div>
     </div>
@@ -668,14 +541,12 @@ function setHudVisible(v) { el("le-hud").style.display = v ? "flex" : "none" }
 setHudVisible(false)
 
 // Opening briefing: the Instructor speaks natural, authoritative Nigerian
-// Yoruba; the exact English subtitle shows synchronously. `duration` is the
-// fallback pacing (ms) when speech is muted/unsupported/has no Yoruba voice.
-const PRELUDE_LINES = [
-  { english: "You have 60 minutes.", yoruba: "Ẹ ní ogóta ìṣẹ́jú.", duration: 3000 },
-  { english: "There is one question.", yoruba: "Ìbéèrè kan péré ló wà.", duration: 3000 },
-  { english: "The paper is blank.", yoruba: "Òfo ni bébà náà.", duration: 2800 },
-  { english: "Begin.", yoruba: "Ẹ bẹ̀rẹ̀.", duration: 2500 },
-]
+// Hausa; the exact English subtitle shows synchronously. `duration` is the
+// fallback pacing (ms) when speech is muted/unsupported/has no Hausa voice.
+// QA fix: the full 14-line Hausa/English briefing data lives in
+// ./prelude-lines.js so game.js stays within the single-file size budget.
+// ES module imports are hoisted, so this mid-file import is safe.
+import { PRELUDE_LINES } from "./prelude-lines.js"
 
 function startGame() {
   if (state.phase === "playing" || state.phase === "prelude") return
@@ -714,29 +585,41 @@ function runPrelude() {
     screen.classList.add("hidden")
     beginPlaying()
   }
-  // Speak one Yoruba line with the Instructor voice; advance on utterance end.
-  // A timer guard (line.duration) keeps pacing if speech is muted, unsupported,
-  // or never fires onend — speech can never stall the flow into gameplay.
+  // Subtitle shows on speech start, hides on speech end, then a clean pause.
+  const PAUSE_MS = 600
   function speakPreludeLine(line, onDone) {
-    let settled = false
-    const done = () => {
+    let settled = false, shown = false
+    let fallbackHide = null
+    const show = () => {
+      if (shown) return
+      shown = true
+      textEl.textContent = line.english
+      requestAnimationFrame(() => textEl.classList.add("show"))
+    }
+    const hide = () => {
       if (settled) return
       settled = true
-      onDone()
+      if (fallbackHide) {
+        clearTimeout(fallbackHide)
+        fallbackHide = null
+      }
+      textEl.classList.remove("show")
+      textEl.textContent = ""
+      preludeTimers.push(setTimeout(onDone, PAUSE_MS))
     }
-    preludeTimers.push(setTimeout(done, line.duration))
-    if (!speech) {
-      done()
-      return
-    }
+    preludeTimers.push(setTimeout(show, 0))
+    // Fallback pacing for when speech synthesis is muted/unsupported: the
+    // subtitle lives exactly `line.duration`, then PAUSE_MS of silence.
+    fallbackHide = setTimeout(hide, line.duration)
+    preludeTimers.push(fallbackHide)
+    if (!speech) return
     try {
       speech.cancel()
-      // Chrome drops utterances queued right after cancel(); defer one tick.
       const kick = setTimeout(() => {
         if (settled) return
         try {
           speech.resume()
-          const utter = new SpeechSynthesisUtterance(line.yoruba)
+          const utter = new SpeechSynthesisUtterance(line.hausa || line.yoruba)
           const profile = CHARACTER_VOICES.instructor
           const voice = pickVoice(profile.locales)
           if (voice) utter.voice = voice
@@ -744,40 +627,39 @@ function runPrelude() {
           utter.rate = profile.rate
           utter.volume = profile.volume
           utter.lang = voice ? voice.lang : profile.locales[0]
-          utter.onend = done
-          utter.onerror = done
+          utter.onstart = () => {
+            show()
+            // Live audio: onend now governs the hide; failsafe only if it stalls.
+            if (fallbackHide) clearTimeout(fallbackHide)
+            fallbackHide = setTimeout(hide, Math.max(line.duration * 2, 9000))
+            preludeTimers.push(fallbackHide)
+          }
+          utter.onend = hide
+          utter.onerror = hide
           speech.speak(utter)
-        } catch (_innerErr) {
-          // Speech is a nicety — the fallback timer still advances.
-        }
+        } catch (_innerErr) {}
       }, 60)
       preludeTimers.push(kick)
-    } catch (_err) {
-      // Speech is a nicety — the fallback timer still advances.
-    }
+    } catch (_err) {}
   }
   function next() {
     if (i >= PRELUDE_LINES.length) {
       finish()
       return
     }
-    textEl.textContent = ""
-    textEl.classList.remove("show")
     const line = PRELUDE_LINES[i]
-    textEl.textContent = line.english
-    requestAnimationFrame(() => textEl.classList.add("show"))
     i++
     speakPreludeLine(line, next)
   }
   // Any click/key during the prelude skips straight into active play.
-  preludeTimers.push(
-    setTimeout(() => {
-      if (finished) return
-      preludeSkipHandler = () => finish()
-      window.addEventListener("pointerdown", preludeSkipHandler, true)
-      window.addEventListener("keydown", preludeSkipHandler, true)
-    }, 250)
-  )
+  // QA fix: skip handlers are registered SYNCHRONOUSLY (plan requirement) so a
+  // click or keypress can never land in a dead window before the listeners
+  // exist. The initiating gesture itself cannot double-fire here: startGame()
+  // runs from a click handler, so that gesture's pointerdown/keydown have
+  // already finished dispatching before these listeners are attached.
+  preludeSkipHandler = () => finish()
+  window.addEventListener("pointerdown", preludeSkipHandler, true)
+  window.addEventListener("keydown", preludeSkipHandler, true)
   next()
 }
 
@@ -797,6 +679,7 @@ function safeRequestPointerLock() {
 function beginPlaying() {
   state.phase = "playing"
   setHudVisible(true)
+  startAmbient()
   // NOTE: no pointer lock here (reached via prelude timers, no user gesture);
   // it is requested from real click handlers instead.
 }
@@ -809,20 +692,30 @@ function pauseGame() {
   if (state.phase !== "playing") return
   state.phase = "paused"
   el("pause-screen").classList.remove("hidden")
+  pauseAmbient()
   game.input.exitPointerLock?.()
 }
 function resumeGame() {
   if (state.phase !== "paused") return
   state.phase = "playing"
   el("pause-screen").classList.add("hidden")
+  resumeAmbient()
   safeRequestPointerLock()
 }
 
 function restartGame() {
   stopDialogueSpeech()
+  stopAmbient()
   clearPrelude()
   el("prelude-screen").classList.add("hidden")
-  state.timeLeft = 15 * 60
+  // QA fix: re-enable dialogue question buttons disabled during the previous
+  // run (clues are cleared on restart, so questions must be askable again),
+  // and rewind the security terminal to page 1 for the fresh case.
+  el("dialogue-options")
+    .querySelectorAll("button")
+    .forEach((b) => { b.disabled = false; b.classList.remove("used") })
+  terminalPage = 0
+  state.timeLeft = 12 * 60
   state.clues.clear()
   state.talkedTo.clear()
   state.cabinetUnlocked = false
@@ -857,30 +750,80 @@ function isModalOpen() { return modalOpen }
 let currentDialogueSpeaker = null
 let currentDialogueText = ""
 
+const CANDIDATE_METRICS = {
+  ese: { code: "DOSSIER // NG-FED-01", seat: "ROW 1 • WEST DESK", stress: "24%", status: "CONTROLLED" },
+  kofi: { code: "DOSSIER // GH-STR-02", seat: "ROW 2 • WEST DESK", stress: "58%", status: "ELEVATED" },
+  naliaka: { code: "DOSSIER // KE-RSK-03", seat: "ROW 3 • WEST DESK", stress: "37%", status: "ANALYTICAL" },
+  thandeka: { code: "DOSSIER // ZA-BEH-04", seat: "ROW 4 • WEST DESK", stress: "46%", status: "MONITORED" },
+  dawit: { code: "DOSSIER // ET-INF-05", seat: "ROW 1 • EAST DESK", stress: "31%", status: "COMPOSED" },
+  amina: { code: "DOSSIER // NG-SEC-06", seat: "ROW 2 • EAST DESK", stress: "64%", status: "HIGH TENSION" },
+  obi: { code: "DOSSIER // NG-LAW-07", seat: "ROW 3 • EAST DESK", stress: "52%", status: "ELEVATED" },
+  chidi: { code: "DOSSIER // NG-LOG-08", seat: "ROW 4 • EAST DESK", stress: "71%", status: "HIGH TENSION" },
+}
+
 function openDialogue(spec) {
   modalOpen = true
+  duckAmbient()
   state.talkedTo.add(spec.id)
   el("dialogue-modal").classList.remove("hidden")
+
+  // Dossier metadata header
+  const meta = CANDIDATE_METRICS[spec.id] || {
+    code: `DOSSIER // ${spec.id.toUpperCase()}-0${(spec.row || 0) + 1}`,
+    seat: `ROW ${(spec.row || 0) + 1} • ${spec.side < 0 ? "WEST" : "EAST"} DESK`,
+    stress: `${30 + ((spec.row || 0) * 11) % 45}%`,
+    status: "MONITORED",
+  }
+
+  const codeEl = el("dialogue-code")
+  if (codeEl) codeEl.textContent = meta.code
+  const seatEl = el("dialogue-seat")
+  if (seatEl) seatEl.textContent = meta.seat
+  const stressEl = el("dialogue-stress")
+  if (stressEl) stressEl.innerHTML = `STRESS: <strong>${meta.stress}</strong>`
+  const statusEl = el("dialogue-status-text")
+  if (statusEl) statusEl.textContent = meta.status
+
   el("dialogue-name").textContent = spec.name
   el("dialogue-role").textContent = spec.role
-  typewrite(el("dialogue-text"), spec.intro)
+
+  const wave = document.querySelector(".le-audio-wave")
+  if (wave) wave.classList.add("is-speaking")
+
+  typewrite(el("dialogue-text"), spec.intro, () => {
+    if (wave) wave.classList.remove("is-speaking")
+  })
+
   currentDialogueSpeaker = spec.id
   currentDialogueText = spec.intro
   speakDialogue(spec.id, spec.intro) // voice plays automatically with the line
+
   const opts = el("dialogue-options")
   opts.innerHTML = ""
-  spec.questions.forEach((qq) => {
+  spec.questions.forEach((qq, idx) => {
     const b = document.createElement("button")
-    b.className = "le-btn small"
-    b.textContent = qq.q
+    b.className = "le-btn small le-inquiry-item"
+    b.innerHTML = `
+      <span class="le-inquiry-num">0${idx + 1}</span>
+      <span class="le-inquiry-text">${qq.q}</span>
+      <span class="le-inquiry-badge">PROBE</span>
+    `
     b.onclick = () => {
-      typewrite(el("dialogue-text"), qq.a)
+      if (wave) wave.classList.add("is-speaking")
+      typewrite(el("dialogue-text"), qq.a, () => {
+        if (wave) wave.classList.remove("is-speaking")
+      })
       currentDialogueSpeaker = spec.id
       currentDialogueText = qq.a
       speakDialogue(spec.id, qq.a) // voice plays automatically with the answer
       if (qq.clue) addClue(qq.clue, qq.a)
       b.classList.add("used")
       b.disabled = true
+      const badge = b.querySelector(".le-inquiry-badge")
+      if (badge) {
+        badge.textContent = "RECORDED ✓"
+        badge.classList.add("checked")
+      }
     }
     opts.appendChild(b)
   })
@@ -890,6 +833,9 @@ function openDialogue(spec) {
 function closeDialogue() {
   modalOpen = false
   stopDialogueSpeech()
+  unduckAmbient()
+  const wave = document.querySelector(".le-audio-wave")
+  if (wave) wave.classList.remove("is-speaking")
   el("dialogue-modal").classList.add("hidden")
   if (state.phase === "playing") safeRequestPointerLock()
 }
@@ -917,20 +863,31 @@ function closeInspect() {
 }
 el("inspect-close").onclick = closeInspect
 
-function typewrite(node, text) {
+function typewrite(node, text, onDone) {
   node.textContent = ""
   let i = 0
   const speed = 14
   clearInterval(node._tw)
+  // QA fix: honour the optional completion callback (dialogue callers pass one
+  // to stop the "is-speaking" wave animation). It was previously dropped, so
+  // the wave animated forever until the modal closed.
+  if (!text || !text.length) {
+    if (typeof onDone === "function") onDone()
+    return
+  }
   node._tw = setInterval(() => {
     node.textContent += text[i]
     i++
-    if (i >= text.length) clearInterval(node._tw)
+    if (i >= text.length) {
+      clearInterval(node._tw)
+      if (typeof onDone === "function") onDone()
+    }
   }, speed)
 }
 
 function closeAllModals() {
   modalOpen = false
+  notebookOpen = false // QA: reset flag so restart can't freeze play
   stopDialogueSpeech()
   ;["dialogue-modal", "inspect-modal", "notebook-modal", "judgment-modal"].forEach((id) =>
     el(id).classList.add("hidden")
@@ -969,6 +926,7 @@ function renderNotebook(tab = "overview") {
   }
 }
 function toggleNotebook() {
+  if (!notebookOpen && modalOpen) return
   notebookOpen = !notebookOpen
   modalOpen = notebookOpen
   el("notebook-modal").classList.toggle("hidden", !notebookOpen)
@@ -1082,7 +1040,7 @@ const JUDGMENT_STEPS = [
   {
     prompt: "STEP 2 — Who do you believe is compromised or complicit?",
     options: [
-      { label: "Chief Obi — his slip about arrival order was no accident.", key: "obi" },
+      { label: "Karim El-Masry — his slip about arrival order was no accident.", key: "obi" },
       { label: "Dawit Bekele — he disabled the failsafe himself.", key: "dawit" },
       { label: "No one — the room itself is the trap.", key: "room" },
     ],
@@ -1171,6 +1129,7 @@ function handleInteract(id) {
 function triggerGameOver() {
   state.phase = "ended"
   stopDialogueSpeech()
+  stopAmbient()
   closeAllModals()
   const ending = state.ending || {
     title: "ENDING: TIME EXPIRED — DISQUALIFIED",
@@ -1286,11 +1245,9 @@ game.onUpdate((dt) => {
   el("le-timer").textContent = `${mm}:${ss}`
   el("le-timer").classList.toggle("low", state.timeLeft < 60)
 
-  // Movement gate + boundary clamp — applied on EVERY frame, including while
-  // modals/pause/menu overlays are open. The engine's firstPerson controller
-  // polls WASD every frame regardless of phase, so without this gate the
-  // player could walk behind overlays — and even drift outside the room,
-  // since the clamp used to be skipped by the early return below.
+  // Movement gate + boundary clamp — applied on EVERY frame (the engine's
+  // firstPerson controller polls WASD regardless of phase), so the player can
+  // never walk behind overlays or drift outside the room.
   const canMove = state.phase === "playing" && !isModalOpen() && !notebookOpen
   if (!state.frozen) state.frozen = new THREE.Vector3(0, 1.7, 8.4)
   if (canMove) {
@@ -1310,6 +1267,7 @@ game.onUpdate((dt) => {
 
   if (!canMove) {
     el("le-prompt").classList.remove("show")
+    el("le-crosshair")?.classList.remove("active")
     currentTarget = null
     return
   }
@@ -1321,16 +1279,16 @@ game.onUpdate((dt) => {
     currentTarget = hit.object.userData.id
     el("le-prompt").textContent = `[E] ${hit.object.userData.label}`
     el("le-prompt").classList.add("show")
+    el("le-crosshair")?.classList.add("active")
   } else {
     currentTarget = null
     el("le-prompt").classList.remove("show")
+    el("le-crosshair")?.classList.remove("active")
   }
 
   if (game.input.pressed("interact") && currentTarget) {
-    // QA fix: the window-level KeyE handler below also fires interact for
-    // physical key presses. Guard with the modal state so a single E press can
-    // never double-trigger handleInteract (which previously stacked duplicate
-    // dialogue/inspect modals and desynced modalOpen).
+    // Guard with modal state so one E press can never double-trigger
+    // handleInteract (the window-level KeyE handler below also fires).
     if (!isModalOpen() && !notebookOpen) handleInteract(currentTarget)
   }
 })

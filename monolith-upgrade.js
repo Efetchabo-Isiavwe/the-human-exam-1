@@ -113,18 +113,21 @@ if (game && game.scene) {
     lctx.fill()
   }
   const latticeTex = new THREE.CanvasTexture(latticeCanvas)
+  // QA fix (plan.md): neon cyan/gold circuit lattice retired — the monolith must
+  // read as solid matte obsidian, not a glowing digital device. Panel is never
+  // added to the scene; the mesh object is kept so the update loop's opacity
+  // lerp below stays valid without null checks.
   const latticePanel = new THREE.Mesh(
     new THREE.PlaneGeometry(1.44, 2.84),
     new THREE.MeshBasicMaterial({
       map: latticeTex,
       transparent: true,
-      opacity: 0.5,
-      blending: THREE.AdditiveBlending,
+      opacity: 0,
       depthWrite: false,
     })
   )
   latticePanel.position.set(0, 1.7, 0.315)
-  monolithGroup.add(latticePanel)
+  latticePanel.visible = false
 
   // -------------------------------------------------------------------------
   // Dynamic interface screen — living examination-system HUD (CanvasTexture).
@@ -135,15 +138,22 @@ if (game && game.scene) {
   const sctx = screenCanvas.getContext("2d")
   const screenTex = new THREE.CanvasTexture(screenCanvas)
   screenTex.colorSpace = THREE.SRGBColorSpace
+  // QA fix (plan.md): animated data-matrix screen retired — no scanlines, radar
+  // sweep or telemetry. The engraved obsidian facade (monolithFacade.js, local
+  // z 0.36) is the monolith's face now. Mesh kept (never added to the scene) so
+  // the update loop's opacity lerp stays valid; screenTex disposed since the
+  // canvas is never redrawn or uploaded.
   const monolithFace = new THREE.Mesh(
     new THREE.PlaneGeometry(1.2, 2.4),
-    new THREE.MeshBasicMaterial({ map: screenTex, transparent: true, opacity: 0.94 })
+    new THREE.MeshBasicMaterial({ map: screenTex, transparent: true, opacity: 0 })
   )
   monolithFace.position.set(0, 1.7, 0.34)
-  monolithGroup.add(monolithFace)
+  monolithFace.visible = false
+  screenTex.dispose()
 
   // Floating inner core light (drifts + pulses; proximity-boosted below).
-  const coreLight = new THREE.PointLight(0x6fd3ff, 2.2, 5)
+  // QA fix (plan.md): subtle warm internal sheen instead of cyan core glow.
+  const coreLight = new THREE.PointLight(0xd4af37, 0.4, 3)
   coreLight.position.set(0, 1.7, 0.5)
   monolithGroup.add(coreLight)
 
@@ -294,20 +304,19 @@ if (game && game.scene) {
     // framerate-independent smoothing toward the proximity target
     monolithGlow = math.lerp(monolithGlow, target, 1 - Math.exp(-4 * dt))
 
-    if (monolithLight) monolithLight.intensity = math.lerp(4, 16, monolithGlow)
-    coreLight.intensity = 1.6 + monolithGlow * 3.4 + Math.sin(monolithTime * 2.2) * 0.35
+    // QA fix (plan.md): restrained warm grazing light (0.8 -> 1.2), never a beacon.
+    if (monolithLight) monolithLight.intensity = math.lerp(0.8, 1.2, monolithGlow)
+    coreLight.intensity = 0.3 + monolithGlow * 0.35 + Math.sin(monolithTime * 2.2) * 0.05
     // gentle internal light drift
     coreLight.position.x = Math.sin(monolithTime * 0.7) * 0.34
     coreLight.position.y = 1.7 + Math.sin(monolithTime * 1.1) * 0.28
     latticePanel.material.opacity = 0.34 + monolithGlow * 0.42 + Math.sin(monolithTime * 1.7) * 0.05
     monolithFace.material.opacity = 0.86 + monolithGlow * 0.12
 
-    // redraw the data-matrix screen (~20fps is plenty, cheap on software GL)
+    // QA fix (plan.md): data-matrix screen redraw retired (digital-display look
+    // removed; screenTex disposed). frameSkip kept so surrounding code shape is
+    // unchanged and drawMonolithScreen remains defined but dormant.
     frameSkip++
-    if (frameSkip >= 3) {
-      frameSkip = 0
-      drawMonolithScreen(monolithTime, monolithGlow)
-    }
 
     pollInspectModal()
   })

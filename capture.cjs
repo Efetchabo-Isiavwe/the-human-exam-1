@@ -140,6 +140,28 @@ async function main() {
     await page.keyboard.press('Enter');
   } catch (e) { /* best effort */ }
 
+  // Dismiss story dialogues / modals / level select screens if present
+  try {
+    await page.evaluate(() => {
+      const modalBtns = document.querySelectorAll('.modal button, [role="dialog"] button, #hud button, button');
+      for (const btn of modalBtns) {
+        const t = (btn.innerText || '').trim().toLowerCase();
+        if (/skip|continue|next|got it|close|dismiss/i.test(t)) {
+          btn.click();
+          break;
+        }
+      }
+      const levelBtns = document.querySelectorAll('button, .level-btn, [data-level]');
+      for (const btn of levelBtns) {
+        const t = (btn.innerText || '').trim();
+        if (/^1\b|level\s*1|stage\s*1/i.test(t)) {
+          btn.click();
+          break;
+        }
+      }
+    });
+  } catch (e) { /* best effort */ }
+
   // Wait for transition / countdown into active gameplay (best-effort
   // game-ready poll; short settle sleep keeps the animation frames).
   await waitGameActive();
@@ -198,6 +220,22 @@ async function main() {
       const hud = document.querySelector('#hud');
       return hud ? String(hud.innerText || '').trim() : null;
     });
+  } catch (e) { /* best effort */ }
+
+  // AFK Playability Simulation: Test 3.5s of inactivity before injecting inputs
+  try {
+    await sleep(3500);
+    const afkResult = await page.evaluate(() => {
+      const g = window.__PHASER_GAME__;
+      const s = g && g.scene && g.scene.scenes && g.scene.scenes.find((x) => x.sys && x.sys.settings.active);
+      const isFinished = !!(s && (s.hasWon || s.victory || s.state === 'WIN' || s.phase === 'WIN' || s.phase === 'LEVEL_COMPLETE'));
+      const hudText = document.querySelector('#hud')?.innerText || '';
+      const hasWonHud = /trial complete|level complete|stage clear|mission complete|sector secured|victory|you win/i.test(hudText);
+      return isFinished || hasWonHud;
+    });
+    if (afkResult) {
+      pushError('[QA_VIOLATION] AFK Auto-Win: Game completed or won after 3.5s with zero player input. Game must require active player agency.');
+    }
   } catch (e) { /* best effort */ }
 
   // Emulate active gameplay input: movement + combat + jump + dash + on-screen actions
@@ -452,7 +490,48 @@ async function main() {
           console.warn('[UI_WARNING] Mobile touch controls rendered on desktop widescreen viewport.');
         }
       } catch (e) {}
+
+      // 7. Ground Y Boundary Check: Lowest walkable ground must be anchored near bottom
+      try {
+        const ground = activeScene.ground || activeScene.platforms;
+        const canvasH = (g.config && g.config.height) || 540;
+        if (ground && typeof ground.getChildren === 'function') {
+          const tiles = ground.getChildren();
+          if (tiles && tiles.length > 0) {
+            const maxGroundY = Math.max(...tiles.map((t) => t.y));
+            if (maxGroundY < canvasH * 0.50) {
+              console.error(`[QA_VIOLATION] Ground In Sky: Ground level y=${Math.round(maxGroundY)}px is in the upper half of the ${canvasH}px canvas. Ground must be anchored near bottom (aim for y >= ${Math.round(canvasH * 0.65)}px).`);
+            }
+          }
+        }
+      } catch (e) {}
+
     });
+  } catch (e) { /* best effort */ }
+
+  // Control Conflict Probe (behavioral): Space must not trigger Action, J must not trigger Jump.
+  // Reads GameControls.getInput() live — minification-proof, unlike source-string matching.
+  try {
+    const readControlInput = () => page.evaluate(() => {
+      const g = window.__PHASER_GAME__;
+      const s = g && g.scene && g.scene.scenes && g.scene.scenes.find((x) => x.sys && x.sys.settings.active);
+      const ctrl = s && s.controls;
+      if (!ctrl || typeof ctrl.getInput !== 'function') return null;
+      const i = ctrl.getInput();
+      return { jump: !!i.jump, action: !!i.action };
+    });
+    await page.keyboard.down('Space');
+    const spaceInput = await readControlInput();
+    await page.keyboard.up('Space');
+    await page.keyboard.down('KeyJ');
+    const jInput = await readControlInput();
+    await page.keyboard.up('KeyJ');
+    if (spaceInput && spaceInput.action) {
+      pushError('[QA_VIOLATION] Control Conflict: Space triggers Action; Space must be Jump only.');
+    }
+    if (jInput && jInput.jump) {
+      pushError('[QA_VIOLATION] Control Conflict: J triggers Jump; J must be Action only.');
+    }
   } catch (e) { /* best effort */ }
 
   // Emulate pause & resume
