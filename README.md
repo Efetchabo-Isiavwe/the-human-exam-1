@@ -1,120 +1,103 @@
-# React + Vite + shadcn/ui Starter Template
+# The Lagos Examination — Candidate 13
 
-A modern React starter template built with Vite, TypeScript, Tailwind CSS, and shadcn/ui components.
+A browser-based, first-person psychological deduction mystery set inside a sealed examination chamber. The player investigates eight candidates, gathers evidence, compares conflicting accounts, and makes a final judgment about the examination and the people behind it.
 
-## 🚀 Features
+The project is built with Three.js, native JavaScript ES modules, and a small custom game-engine layer.
 
-- ⚡️ **Vite** - Fast build tool and development server
-- ⚛️ **React 18** - Latest React with hooks support
-- 🎯 **TypeScript** - Type safety and better developer experience
-- 🎨 **Tailwind CSS** - Utility-first CSS framework
-- 🧩 **shadcn/ui** - Beautifully designed components built with Radix UI
-- 📦 **Path Mapping** - Clean imports with `@/` prefix
+## The experience
 
-## 📦 Included shadcn/ui Components
+You wake as Candidate 13 in a room with eight other candidates. The examination appears simple, but the blank paper, security terminal, evidence cabinet, observation window, and candidates' accounts suggest that the real test is about institutional power, evidence, and personal judgment.
 
-- Button
-- Card
-- Input
-- Label
-- Badge
-- Dialog
-- And more...
+The current game loop is:
 
-## 🛠️ Getting Started
+1. Read the instructor's opening briefing.
+2. Explore the chamber and inspect its interactive objects.
+3. Interview candidates and record their clues.
+4. Review candidate dossiers, clues, and contradictions in the notebook.
+5. Submit a three-part judgment before the countdown expires.
 
-1. **Install dependencies**
+The game starts with a **12-minute countdown**. The final verdict considers the player's interpretation of the exam, the selected suspect or institutional explanation, the evidence recorded, and the chosen final action.
 
-   ```bash
-   npm install
-   ```
+## Current features
 
-2. **Start development server**
+- First-person movement and mouse-look in a custom Three.js chamber.
+- Eight scripted candidate characters with authored profiles, dialogue, and clue associations.
+- Interactive examination objects, including the monolith, security terminal, evidence cabinet, override panel, water dispenser, and examination paper.
+- Notebook views for the case overview, candidate dossiers, clues, and contradictions.
+- A timed investigation and multi-step final judgment.
+- Ambient audio and browser-based speech synthesis for instructor and candidate dialogue.
+- Evidence checks for the final suspect selection, with automated tests for the judgment rules.
 
-   ```bash
-   npm run dev
-   ```
+## Controls
 
-3. **Build for production**
+| Input | Action |
+| --- | --- |
+| W / A / S / D | Move |
+| Mouse | Look around |
+| E or Space | Interact with the highlighted object |
+| Tab or J | Open / close the case notebook |
+| Escape | Close an open panel or pause / resume |
 
-   ```bash
-   npm run build
-   ```
+Mouse-look and pointer-lock behaviour may vary by browser. The game remains playable with the available movement and interaction controls.
 
-4. **Preview production build**
-   ```bash
-   npm run preview
-   ```
+## Run locally
 
-## 📁 Project Structure
+Use a current Node.js installation.
 
-```
-src/
-├── components/
-│   └── ui/              # shadcn/ui components
-├── lib/
-│   └── utils.ts         # Utility functions
-├── App.tsx              # Main application component
-├── index.css            # Global styles with Tailwind
-└── main.tsx             # Application entry point
+```bash
+npm install
+npm run dev
 ```
 
-## 🎨 Customization
+Vite prints the local development URL in the terminal. To create a production build:
 
-### Adding New shadcn/ui Components
-
-This template is pre-configured with shadcn/ui. You can add more components by creating them in the `src/components/ui/` directory.
-
-### Tailwind Configuration
-
-The Tailwind configuration is set up with shadcn/ui color variables. You can customize colors and other design tokens in:
-
-- `tailwind.config.js` - Tailwind configuration
-- `src/index.css` - CSS custom properties for themes
-
-### TypeScript Configuration
-
-Path mapping is configured for clean imports:
-
-```typescript
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+```bash
+npm run build
 ```
 
-## 🌗 Dark Mode
+Run the judgment-rule tests with:
 
-The template includes dark mode support through Tailwind's `dark:` classes and CSS custom properties.
+```bash
+npm test
+```
 
-## 📚 Learn More
+The test suite uses Node's built-in test runner and does not require a separate test framework.
 
-- [Vite Documentation](https://vitejs.dev/)
-- [React Documentation](https://react.dev/)
-- [Tailwind CSS](https://tailwindcss.com/)
-- [shadcn/ui](https://ui.shadcn.com/)
-- [Radix UI](https://www.radix-ui.com/)
+## Project structure
 
-## 🤝 Contributing
+| File / directory | Responsibility |
+| --- | --- |
+| `index.html` | Browser entry point and local Three.js import map |
+| `game.js` | Scene setup, game state, UI, interactions, timer, and game flow |
+| `gameRules.js` | Evidence-aware final-judgment rules |
+| `candidates.js` | Candidate models and animation |
+| `candidatesData.js` | Candidate profiles, authored dialogue, and clue IDs |
+| `prelude-lines.js` | Opening briefing and subtitle data |
+| `speechSystem.js` | Browser speech-synthesis configuration |
+| `ambientAudio.js` | Ambient audio |
+| `environmentProps.js` | Custom 3D room props |
+| `engine/` | Reusable rendering, input, lighting, movement, UI, and audio helpers |
+| `tests/` | Automated tests for the final-judgment rules |
 
-Feel free to submit issues and enhancement requests!
+Three.js is resolved through the local `vendor/` import map, so the runtime does not need to fetch the Three.js package from a public CDN.
 
-**⚡ Powered by [Dala](https://dala.gebeya.com)** - The AI-powered web development platform that helps you build full-stack applications faster.
+## Technical and product boundaries
 
----
+- Candidate dialogue and clue text are authored in the source files. The current game does **not** use live LLM-generated conversations or a remote AI inference service.
+- Spoken dialogue uses the browser's Web Speech API. The selected voice and accent depend on the voices installed and exposed by the user's operating system and browser; a particular regional accent is not guaranteed.
+- The current project is a client-side game prototype. The reviewed runtime does not include player accounts, cloud save synchronisation, multiplayer, or a leaderboard.
+- The automated tests cover the judgment rules. They do not replace browser-based testing of rendering, controls, audio, or the complete player journey across devices.
 
-## 🤖 What is Dala?
+## Manual QA checklist
 
-**[Gebeya Dala](https://dala.gebeya.com)** is an intelligent web development platform that accelerates your React development workflow. Build, preview, and deploy web applications, and instant development environments.
+- Confirm the opening briefing says twelve minutes and the HUD begins at 12:00.
+- Start, pause, resume, and restart a session.
+- Interview candidates and verify that each selected question adds the expected clue once.
+- Confirm the notebook displays collected clues and contradiction entries.
+- Try the final judgment with a supported suspect and enough evidence.
+- Try the final judgment with an unsupported suspect and confirm that the accusation is not accepted.
+- Confirm the submit, expose, and walkout choices produce coherent endings.
 
-🔗 **Try Dala:** [dala.gebeya.com](https://dala.gebeya.com)
+## Status
 
-### Why Use Dala?
-
-- **AI-Powered Development** - Get intelligent code suggestions and automated component generation
-- **Instant Preview** - See your changes live in real-time sandbox environments
-- **Zero Setup** - No local environment configuration needed
-- **Collaborative** - Build and share projects with your team
-- **Deployment Ready** - One-click deployment to production
-
----
-
-Built with ❤️ by the Dala team to help developers build faster and smarter.
+This repository is an evolving prototype. Review the source and run the local checks before treating a build as production-ready.

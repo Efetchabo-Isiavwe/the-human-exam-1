@@ -2,56 +2,45 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.ico" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Gebeya Dala Generated Project" />
-    <meta name="author" content="Gebeya Dala" />
+    <meta
+      name="description"
+      content="A first-person psychological deduction mystery. Investigate eight candidates, gather evidence, and decide what the examination is really testing."
+    />
+    <meta name="author" content="Efetchabo Isiavwe" />
     <meta
       name="keywords"
-      content="Gebeya Dala, AI, web development, generated project, React, Vite, Nextjs"
+      content="The Lagos Examination, Candidate 13, Three.js, browser game, deduction mystery, interactive fiction"
     />
     <meta name="robots" content="index, follow" />
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#05070d" />
 
-    <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="/" />
-    <meta property="og:title" content="Gebeya Dala" />
-    <meta property="og:description" content="Gebeya Dala Generated Project" />
-    <meta property="og:image" content="/gebeya.webp" />
-    <meta property="og:site_name" content="Gebeya Dala" />
+    <meta property="og:title" content="The Lagos Examination — Candidate 13" />
+    <meta
+      property="og:description"
+      content="One question. One room. Eight strangers. Investigate the evidence and make your judgment."
+    />
+    <meta property="og:site_name" content="The Lagos Examination" />
 
-    <!-- Twitter -->
-    <meta property="twitter:card" content="summary_large_image" />
-    <meta property="twitter:url" content="/" />
-    <meta property="twitter:title" content="Gebeya Dala" />
+    <meta property="twitter:card" content="summary" />
+    <meta property="twitter:title" content="The Lagos Examination — Candidate 13" />
     <meta
       property="twitter:description"
-      content="Gebeya Dala Generated Project"
+      content="A first-person psychological deduction mystery built with Three.js."
     />
-    <meta property="twitter:image" content="/gebeya.webp" />
 
-    <!-- Additional meta tags -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="Gebeya Dala" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Candidate 13" />
     <meta name="format-detection" content="telephone=no" />
 
     <title>The Lagos Examination — Candidate 13</title>
-
-    <!-- QA fix: the game UI (menus, subtitles, HUD) is styled by /style.css. -->
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
     <div id="root"></div>
-    <!--
-      QA fix: removed the /src/main.tsx tag (empty React shell that 404'd on
-      the static preview server) and replaced the unpkg CDN import map (which
-      caused 20s navigation timeouts) with a LOCAL import map. The vendor/
-      folder contains an esbuild-bundled copy of three@0.169.0 and the
-      three/addons modules used by game.js and engine/*, so the static
-      preview is fully self-contained with zero external requests.
-    -->
     <script type="importmap">
       {
         "imports": {

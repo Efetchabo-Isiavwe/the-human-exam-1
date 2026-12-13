@@ -1,5 +1,5 @@
 {
-  "name": "react-starter-template",
+  "name": "the-lagos-examination-candidate-13",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -11,7 +11,8 @@
     "preview": "vite preview --host 0.0.0.0",
     "build:watch": "vite build --watch > build.log 2>&1",
     "watch:errors": "node dala-internal-watch-build-errors.js",
-    "preview:dev": "concurrently \"npm run watch:errors\""
+    "preview:dev": "concurrently \"npm run watch:errors\"",
+    "test": "node --test"
   },
   "packageManager": "bun@1.2.22",
   "dependencies": {

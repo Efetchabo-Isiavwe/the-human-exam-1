@@ -1,0 +1,20 @@
+name: Judgment rules
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, "fix/candidate13-judgment-and-project-docs"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Run judgment tests
+        run: npm test

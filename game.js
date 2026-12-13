@@ -4,6 +4,7 @@ import {
   updateCandidates,
 } from "./candidates.js"
 import { CANDIDATES } from "./candidatesData.js"
+import { evaluateJudgment } from "./gameRules.js"
 import {
   CHARACTER_VOICES,
   stopDialogueSpeech,
@@ -1086,22 +1087,44 @@ function renderJudgmentStep() {
 }
 
 function finalizeJudgment() {
-  const clueCount = state.clues.size
   const [nature, suspect, action] = judgmentAnswers
+  const evaluation = evaluateJudgment({
+    nature,
+    suspect,
+    action,
+    clues: state.clues.keys(),
+  })
+  const suspectName = {
+    obi: "Karim El-Masry",
+    dawit: "Dawit Bekele",
+    room: "the examination system itself",
+  }[suspect] || "your selected suspect"
+  const evidenceNote = evaluation.suspectSupported
+    ? `Your suspicion of ${suspectName} is supported by ${evaluation.supportingClues.length} recorded clue(s).`
+    : `You named ${suspectName}, but your notebook contains no clue supporting that suspicion.`
   let title, text
-  if (action === "expose" && nature === "defiance" && clueCount >= 6) {
+
+  if (evaluation.ending === "whistleblower") {
     title = "ENDING: THE WHISTLEBLOWER"
-    text = "You turn to the observation glass and speak directly into it, naming every discrepancy you found. The lights cut. The door — already unsealed — swings open on its own. You walk out not with an answer, but with the truth. Somewhere behind you, a recorder finally stops."
-  } else if (nature === "defiance" && clueCount >= 4) {
+    text = `You turn to the observation glass and speak directly into it, naming every discrepancy you found. ${evidenceNote} The lights cut. The door — already unsealed — swings open on its own. You walk out not with an answer, but with the truth. Somewhere behind you, a recorder finally stops.`
+  } else if (evaluation.ending === "architect") {
     title = "ENDING: THE UNCOMPROMISING ARCHITECT"
-    text = "You write nothing on the paper. Instead, you place it face-down on the monolith and say only: 'The question was never yours to ask.' Silence answers you — the true mastery was refusing to play at all."
-  } else if (action === "submit" || nature === "obedience") {
+    text = action === "walkout"
+      ? `You leave the blank paper behind and walk through the unsealed door in silence. ${evidenceNote} You refuse to let the institution define the terms of your answer.`
+      : `You place the paper face-down on the monolith and refuse to comply. ${evidenceNote} You have enough evidence to reject the examination, even if you have not exposed every part of the system.`
+  } else if (evaluation.ending === "pawn") {
     title = "ENDING: THE INSTITUTIONAL PAWN"
-    text = "You fill the blank paper with the safest possible answer and hand it in. The room approves. You are congratulated, promoted, absorbed — and you will never know if you passed the real exam or simply agreed to stop asking questions."
+    text = `You fill the blank paper with the safest possible answer and hand it in. ${evidenceNote} The room approves. You are congratulated, promoted, absorbed — and you will never know if you passed the real exam or simply agreed to stop asking questions.`
   } else {
     title = "ENDING: DISQUALIFIED"
-    text = "Your theory doesn't hold together. The monolith flickers red. 'INCONSISTENT REASONING — RE-EXAMINATION REQUIRED.' The door seals. You were close, Candidate 13. Not close enough."
+    const reason = evaluation.reason === "unsupported-suspect"
+      ? `Your accusation against ${suspectName} has no supporting clue in your notebook.`
+      : evaluation.reason === "insufficient-evidence"
+        ? "You have not gathered the four clues required to support a defiant verdict."
+        : "Your stated interpretation and final action do not form a coherent judgment."
+    text = `${reason} The monolith flickers red. 'INSUFFICIENT OR INCONSISTENT REASONING — RE-EXAMINATION REQUIRED.' The door seals. You were close, Candidate 13. Not close enough.`
   }
+
   state.ending = { title, text }
   triggerGameOver()
 }

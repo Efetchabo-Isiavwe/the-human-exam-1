@@ -12,7 +12,7 @@
 
 export const PRELUDE_LINES = [
   { english: "Welcome.", hausa: "Barka da zuwa.", duration: 2200 },
-  { english: "You have sixty minutes.", hausa: "Kuna da mintuna sittin.", duration: 2600 },
+  { english: "You have twelve minutes.", hausa: "Kuna da mintuna goma sha biyu.", duration: 2600 },
   { english: "There is only one question.", hausa: "Tambaya guda ɗaya ce kawai.", duration: 2800 },
   { english: "You will give only one answer.", hausa: "Za ku bayar da amsa guda ɗaya kawai.", duration: 2800 },
   { english: "Listen carefully to all examination rules.", hausa: "Ku saurari duk dokokin jarrabawar a hankali.", duration: 3200 },
